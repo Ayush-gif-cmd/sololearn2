@@ -1,0 +1,2 @@
+# This file ensures the webcam-snapshots directory is tracked by git
+# but ignores the uploaded snapshot files

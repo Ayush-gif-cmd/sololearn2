@@ -1,0 +1,239 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Webcam Test</title>
+    <style>
+        body { font-family: Arial, sans-serif; margin: 20px; background: #f0f0f0; }
+        .container { max-width: 800px; margin: 0 auto; background: white; padding: 20px; border-radius: 10px; }
+        .status { padding: 10px; margin: 10px 0; border-radius: 5px; }
+        .success { background: #d4edda; color: #155724; border: 1px solid #c3e6cb; }
+        .error { background: #f8d7da; color: #721c24; border: 1px solid #f5c6cb; }
+        .info { background: #d1ecf1; color: #0c5460; border: 1px solid #bee5eb; }
+        video { border: 2px solid #007bff; border-radius: 5px; margin: 10px 0; }
+        button { padding: 10px 20px; margin: 5px; background: #007bff; color: white; border: none; border-radius: 5px; cursor: pointer; }
+        button:hover { background: #0056b3; }
+        .disabled { background: #6c757d; cursor: not-allowed; }
+        #snapshots { display: flex; flex-wrap: wrap; gap: 10px; margin-top: 20px; }
+        .snapshot { width: 150px; height: 100px; border: 1px solid #ddd; border-radius: 5px; object-fit: cover; }
+    </style>
+</head>
+<body>
+    <div class="container">
+        <h1>🎥 Webcam Test Page</h1>
+        <p>This page will help you test if the webcam functionality is working correctly.</p>
+        
+        <div id="status" class="status info">Ready to start...</div>
+        
+        <div>
+            <button onclick="startWebcam()">Start Webcam</button>
+            <button onclick="captureSnapshot()">Take Snapshot</button>
+            <button onclick="startAutoCapture()">Start Auto Capture (15s)</button>
+            <button onclick="stopAutoCapture()">Stop Auto Capture</button>
+            <button onclick="stopWebcam()">Stop Webcam</button>
+        </div>
+        
+        <video id="webcam" width="640" height="480" autoplay muted playsinline style="display: none;"></video>
+        
+        <div>
+            <h3>📊 Statistics</h3>
+            <p>Snapshots taken: <span id="snapshotCount">0</span></p>
+            <p>Next snapshot in: <span id="countdown">--</span> seconds</p>
+        </div>
+        
+        <div id="snapshots"></div>
+    </div>
+
+    <script>
+        let stream = null;
+        let video = null;
+        let canvas = null;
+        let snapshotInterval = null;
+        let countdownInterval = null;
+        let snapshotCount = 0;
+        let countdown = 15;
+
+        function updateStatus(message, type = 'info') {
+            const statusDiv = document.getElementById('status');
+            statusDiv.textContent = message;
+            statusDiv.className = `status ${type}`;
+        }
+
+        function updateCountdown() {
+            document.getElementById('countdown').textContent = countdown;
+            countdown--;
+            if (countdown < 0) countdown = 15;
+        }
+
+        async function checkCameraPermission() {
+            try {
+                const permission = await navigator.permissions.query({ name: 'camera' });
+                console.log('Camera permission:', permission.state);
+                return permission.state;
+            } catch (error) {
+                console.log('Permission API not available');
+                return 'unknown';
+            }
+        }
+
+        async function startWebcam() {
+            try {
+                updateStatus('Checking camera permission...', 'info');
+                
+                const permissionStatus = await checkCameraPermission();
+                if (permissionStatus === 'denied') {
+                    updateStatus('Camera permission denied. Please enable camera access in browser settings.', 'error');
+                    return;
+                }
+
+                updateStatus('Starting webcam...', 'info');
+                
+                stream = await navigator.mediaDevices.getUserMedia({
+                    video: {
+                        width: { ideal: 640, min: 240 },
+                        height: { ideal: 480, min: 180 },
+                        facingMode: 'user'
+                    },
+                    audio: false
+                });
+
+                video = document.getElementById('webcam');
+                video.srcObject = stream;
+                video.style.display = 'block';
+                
+                video.onloadedmetadata = () => {
+                    video.play();
+                    updateStatus('✅ Webcam started successfully!', 'success');
+                };
+
+                // Create canvas for snapshots
+                if (!canvas) {
+                    canvas = document.createElement('canvas');
+                }
+
+            } catch (error) {
+                console.error('Webcam error:', error);
+                let errorMessage = 'Failed to access webcam';
+                if (error.name === 'NotAllowedError') {
+                    errorMessage = 'Camera permission denied';
+                } else if (error.name === 'NotFoundError') {
+                    errorMessage = 'No camera found';
+                } else if (error.name === 'NotReadableError') {
+                    errorMessage = 'Camera is being used by another application';
+                }
+                updateStatus(`❌ ${errorMessage}`, 'error');
+            }
+        }
+
+        async function captureSnapshot() {
+            if (!video || !stream) {
+                updateStatus('Please start webcam first', 'error');
+                return;
+            }
+
+            try {
+                canvas.width = video.videoWidth;
+                canvas.height = video.videoHeight;
+                const context = canvas.getContext('2d');
+                context.drawImage(video, 0, 0);
+
+                // Convert to blob and create preview
+                canvas.toBlob((blob) => {
+                    snapshotCount++;
+                    document.getElementById('snapshotCount').textContent = snapshotCount;
+                    
+                    // Create preview image
+                    const img = document.createElement('img');
+                    img.src = URL.createObjectURL(blob);
+                    img.className = 'snapshot';
+                    img.title = `Snapshot ${snapshotCount} - ${new Date().toLocaleTimeString()}`;
+                    document.getElementById('snapshots').appendChild(img);
+                    
+                    updateStatus(`📸 Snapshot ${snapshotCount} captured!`, 'success');
+                    
+                    // Test upload to backend
+                    testUpload(blob);
+                }, 'image/jpeg', 0.8);
+
+            } catch (error) {
+                console.error('Capture error:', error);
+                updateStatus('❌ Failed to capture snapshot', 'error');
+            }
+        }
+
+        async function testUpload(blob) {
+            try {
+                const formData = new FormData();
+                formData.append('snapshot', blob, `test-snapshot-${Date.now()}.jpg`);
+                formData.append('userId', 'test-user');
+                formData.append('quizId', 'test-quiz');
+                formData.append('timestamp', new Date().toISOString());
+
+                const response = await fetch('http://localhost:3000/api/upload', {
+                    method: 'POST',
+                    body: formData
+                });
+
+                const result = await response.json();
+                if (result.success) {
+                    console.log('✅ Upload successful:', result);
+                } else {
+                    console.error('❌ Upload failed:', result);
+                }
+            } catch (error) {
+                console.error('❌ Upload error:', error);
+            }
+        }
+
+        function startAutoCapture() {
+            if (snapshotInterval) return;
+            
+            countdown = 15;
+            updateCountdown();
+            
+            countdownInterval = setInterval(updateCountdown, 1000);
+            snapshotInterval = setInterval(() => {
+                captureSnapshot();
+                countdown = 15;
+            }, 15000);
+            
+            updateStatus('🔄 Auto-capture started (every 15 seconds)', 'success');
+        }
+
+        function stopAutoCapture() {
+            if (snapshotInterval) {
+                clearInterval(snapshotInterval);
+                snapshotInterval = null;
+            }
+            if (countdownInterval) {
+                clearInterval(countdownInterval);
+                countdownInterval = null;
+            }
+            document.getElementById('countdown').textContent = '--';
+            updateStatus('⏹️ Auto-capture stopped', 'info');
+        }
+
+        function stopWebcam() {
+            stopAutoCapture();
+            
+            if (stream) {
+                stream.getTracks().forEach(track => track.stop());
+                stream = null;
+            }
+            
+            if (video) {
+                video.srcObject = null;
+                video.style.display = 'none';
+            }
+            
+            updateStatus('📹 Webcam stopped', 'info');
+        }
+
+        // Auto-start webcam when page loads
+        window.onload = () => {
+            updateStatus('Click "Start Webcam" to begin testing', 'info');
+        };
+    </script>
+</body>
+</html>
